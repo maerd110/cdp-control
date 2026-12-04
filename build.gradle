@@ -1,0 +1,87 @@
+plugins {
+    id 'net.minecraftforge.gradle' version '6.0.54'
+    id 'org.parchmentmc.librarian.forgegradle' version '1.2.0.7-dev-SNAPSHOT'
+}
+
+group = 'com.cdp.control'
+version = '1.3.3'
+java.toolchain.languageVersion = JavaLanguageVersion.of(17)
+
+minecraft {
+    mappings channel: 'parchment', version: '2023.09.03-1.20.1'
+    copyIdeResources = true
+    runs {
+        configureEach {
+            workingDirectory project.file('run')
+            property 'mixin.env.remapRefMap', 'true'
+            property 'mixin.env.refMapRemappingFile', layout.buildDirectory.file('createSrgToMcp/output.srg').get().asFile.absolutePath
+            mods {
+                cdp_control { source sourceSets.main }
+            }
+        }
+        client {}
+        server { args '--nogui' }
+        gameTestServer {
+            workingDirectory project.file('build/gametest/run')
+            property 'forge.enabledGameTestNamespaces', 'cdp_control'
+            environment 'MOD_CLASSES', "cdp_control%%${layout.buildDirectory.dir('gametest/mod').get().asFile.absolutePath}"
+        }
+    }
+}
+
+repositories {
+    maven {
+        url = 'https://api.modrinth.com/maven'
+        content { includeGroup 'maven.modrinth' }
+    }
+    maven {
+        url = 'https://www.cursemaven.com'
+        content { includeGroup 'curse.maven' }
+    }
+}
+
+def compatCoreJar = file(findProperty('codpatternJar') ?: "../codPattern-main/build/distributions/codpattern-main-0.9.19b/codpattern-0.9.19b.jar")
+if (!compatCoreJar.isFile()) throw new GradleException("Provide codPattern 0.9.19b with -PcodpatternJar=<path>.")
+repositories {
+    ivy {
+        name = 'localCodPattern'
+        url = compatCoreJar.parentFile.toURI()
+        patternLayout { artifact compatCoreJar.name }
+        metadataSources { artifact() }
+        content { includeVersion 'local.codpattern', 'codpattern', codpattern_version }
+    }
+}
+
+dependencies {
+    minecraft 'net.minecraftforge:forge:1.20.1-47.4.0'
+    implementation fg.deobf("local.codpattern:codpattern:${codpattern_version}")
+    runtimeOnly fg.deobf('curse.maven:timeless-and-classics-zero-1028108:6654541-sources-6654543')
+}
+
+tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }
+tasks.named('jar', Jar).configure {
+    manifest { attributes('Implementation-Version': project.version) }
+    from('LICENSE.txt')
+    finalizedBy 'reobfJar'
+}
+tasks.register('checkControlRules', JavaExec) {
+    dependsOn tasks.named('testClasses')
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.cdp.control.ControlRulesTest'
+}
+tasks.named('check') { dependsOn 'checkControlRules' }
+tasks.register('stageControlGameTest', Sync) {
+    dependsOn tasks.named('testClasses')
+    from sourceSets.main.output
+    from(sourceSets.test.output.classesDirs) {
+        include 'com/cdp/control/ControlGameTests*.class'
+    }
+    into layout.buildDirectory.dir('gametest/mod')
+}
+tasks.register('stageControlGameTestStructure', Copy) {
+    from 'src/test/resources/gameteststructures'
+    into layout.buildDirectory.dir('gametest/run/gameteststructures')
+}
+tasks.matching { it.name == 'runGameTestServer' }.configureEach {
+    dependsOn 'stageControlGameTest', 'stageControlGameTestStructure'
+}

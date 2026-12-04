@@ -1,0 +1,5 @@
+.build-tools/
+.gradle/
+build/
+run/
+upstream-codpattern/
