@@ -73,7 +73,6 @@ final class ControlHud {
         if (!active() || client.options.hideGui) return;
         Font font = client.font;
 
-        ControlObjectiveMarkers.draw(graphics, font, width, height);
         renderScores(graphics, font, height);
         if (!player.isSpectator()) {
             Map<String, List<PlayerInfo>> roster = ClientMatchState.teamPlayersSnapshot();

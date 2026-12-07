@@ -1,6 +1,6 @@
 # cdp-control
 
-Minecraft Forge 上的独立 codPattern 附属模组。客户端和服务端都安装 `cdp-control-1.3.4.jar`、codPattern `0.9.19b` 及 codPattern 所需的 TaCZ。适用于 Minecraft 1.20.1、Forge 47.4.0、Java 17。
+Minecraft Forge 上的独立 codPattern 附属模组。客户端和服务端都安装 `cdp-control-1.3.5.jar`、codPattern `0.9.19b` 及 codPattern 所需的 TaCZ。适用于 Minecraft 1.20.1、Forge 47.4.0、Java 17。
 
 ## 部署地图
 
@@ -19,6 +19,8 @@ Minecraft Forge 上的独立 codPattern 附属模组。客户端和服务端都�
 从 codPattern 的模式列表选择「控制模式」并加入地图，或使用 `/cdpcontrol join <地图名> [red|blue]`。带空格的地图名用双引号括起来。每队最多六人，两队都有人才能开局。
 
 在 codPattern 选择好背包后，可通过房间里的按钮或 `/cdpcontrol ready` 准备。两边都有人且所有参赛者准备后，可在房间里发起开局投票。开局需 60% 同意，提前结束需 75% 同意，投票限时 15 秒。管理员仍可用 `/cdpcontrol start <地图名>` 开局。进入比赛并成功出生时，物品栏会自动清空并发放所选背包的装备。用 `/cdpcontrol leave` 退房。
+
+比赛中，青色 A 和淡紫色 B 标出两个占领区。隔墙时只显示小号字母，前方玩家可以挡住标记。准星靠近标记时，标记会变淡。走近占领区时，标记从距边界 8 格处开始淡出，5 格以内完全隐藏。
 
 ## 回合规则
 

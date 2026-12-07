@@ -1,10 +1,16 @@
 package com.cdp.control;
 
 import com.cdp.codpattern.client.ClientMatchState;
+import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.blaze3d.vertex.BufferBuilder;
+import com.mojang.blaze3d.vertex.VertexConsumer;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
-import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.renderer.FogRenderer;
+import net.minecraft.client.renderer.LightTexture;
+import net.minecraft.client.renderer.MultiBufferSource;
+import net.minecraft.client.renderer.RenderType;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.Mth;
 import net.minecraft.world.phys.AABB;
@@ -16,85 +22,115 @@ import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 import org.joml.Matrix4f;
 import org.joml.Vector4f;
+import org.lwjgl.opengl.GL11;
 
 @Mod.EventBusSubscriber(modid = CdpControl.ID, value = Dist.CLIENT)
 public final class ControlObjectiveMarkers {
     private static final double HIDE_DISTANCE = 5.0;
     private static final double FULL_DISTANCE = 8.0;
-    private static final int BADGE_RADIUS = 12;
+    private static final float HALF_SIZE = 16;
+    private static final float SCREEN_HEIGHT = .055f;
     private static final Component A = Component.literal(ControlMode.SITE_A).withStyle(ChatFormatting.BOLD);
     private static final Component B = Component.literal(ControlMode.SITE_B).withStyle(ChatFormatting.BOLD);
+    private static final MultiBufferSource.BufferSource MARKERS = MultiBufferSource.immediate(new BufferBuilder(1024));
     private static ControlObjectives objectives;
-    private static Projection projectedA;
-    private static Projection projectedB;
-
-    private record Projection(float x, float y, float opacity) {}
 
     private ControlObjectiveMarkers() {}
 
-    static void update(ControlObjectives value) {
-        objectives = value;
-        projectedA = null;
-        projectedB = null;
-    }
+    static void update(ControlObjectives value) { objectives = value; }
 
     @SubscribeEvent
     public static void onLogout(ClientPlayerNetworkEvent.LoggingOut event) { update(null); }
 
     @SubscribeEvent
     public static void onRenderLevel(RenderLevelStageEvent event) {
-        if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_PARTICLES) return;
-        projectedA = null;
-        projectedB = null;
-        if (objectives == null) return;
+        boolean wallHint = event.getStage() == RenderLevelStageEvent.Stage.AFTER_CUTOUT_BLOCKS;
+        if (!wallHint && event.getStage() != RenderLevelStageEvent.Stage.AFTER_PARTICLES) return;
         Minecraft client = Minecraft.getInstance();
-        if (!ControlHud.active() || client.options.hideGui || client.level == null || !event.getCamera().isInitialized()
-                || !objectives.room().equals(ClientMatchState.roomContextName())
+        if (objectives == null || !ControlHud.active() || client.options.hideGui || client.level == null
+                || !event.getCamera().isInitialized() || !objectives.room().equals(ClientMatchState.roomContextName())
                 || !objectives.dimension().equals(client.level.dimension().location())) return;
 
         Vec3 playerPos = client.player.getPosition(event.getPartialTick());
-        Vec3 cameraPos = event.getCamera().getPosition();
-        Matrix4f projection = new Matrix4f(event.getProjectionMatrix()).mul(event.getPoseStack().last().pose());
-        projectedA = project(projection, cameraPos, playerPos, objectives.a().getBlockInclusiveAABB());
-        projectedB = project(projection, cameraPos, playerPos, objectives.b().getBlockInclusiveAABB());
+        float fogStart = RenderSystem.getShaderFogStart();
+        FogRenderer.setupNoFog();
+        try {
+            if (wallHint) {
+                // Test against the terrain first. The hint writes only color, so players can cover it afterwards.
+                RenderSystem.enableDepthTest();
+                RenderSystem.depthFunc(GL11.GL_GREATER);
+            }
+            drawSite(event, playerPos, objectives.a().getBlockInclusiveAABB(), A, 0x7DFFEA, wallHint);
+            drawSite(event, playerPos, objectives.b().getBlockInclusiveAABB(), B, 0xE4B8FF, wallHint);
+            MARKERS.endBatch();
+        } finally {
+            if (wallHint) RenderSystem.depthFunc(GL11.GL_LEQUAL);
+            RenderSystem.setShaderFogStart(fogStart);
+        }
     }
 
-    private static Projection project(Matrix4f projection, Vec3 cameraPos, Vec3 playerPos, AABB bounds) {
+    private static void drawSite(RenderLevelStageEvent event, Vec3 playerPos, AABB bounds, Component label,
+                                 int color, boolean wallHint) {
         double distance = Math.sqrt(bounds.distanceToSqr(playerPos));
-        float opacity = (float) Mth.clamp((distance - HIDE_DISTANCE) / (FULL_DISTANCE - HIDE_DISTANCE), 0.0, 1.0);
-        if (opacity <= 0.035f) return null;
+        if (distance <= HIDE_DISTANCE) return;
+        double distanceOpacity = Mth.clampedMap(distance, HIDE_DISTANCE, FULL_DISTANCE, 0, 1);
 
-        Vec3 offset = bounds.getCenter().subtract(cameraPos);
-        var clip = projection.transform(new Vector4f((float) offset.x, (float) offset.y, (float) offset.z, 1));
-        if (clip.w <= 0.05f) return null;
-        float x = clip.x / clip.w;
-        float y = clip.y / clip.w;
-        if (!Float.isFinite(x) || !Float.isFinite(y) || Math.abs(x) > 1 || Math.abs(y) > 1) return null;
-        return new Projection((x + 1) / 2, (1 - y) / 2, opacity);
+        var offset = bounds.getCenter().subtract(event.getCamera().getPosition());
+        var look = event.getCamera().getLookVector();
+        double depth = offset.x * look.x() + offset.y * look.y() + offset.z * look.z();
+        float focalScale = Math.abs(event.getProjectionMatrix().m11());
+        if (depth <= .05 || focalScale == 0) return;
+        var client = Minecraft.getInstance();
+        // Keep real depth throughout the visible world and project more distant objectives just inside the far plane.
+        double projection = Math.min(1, client.gameRenderer.getDepthFar() * .99 / depth);
+        var matrix = new Matrix4f(event.getPoseStack().last().pose())
+                .translate((float)(offset.x * projection), (float)(offset.y * projection), (float)(offset.z * projection));
+        var clip = new Vector4f(matrix.m30(), matrix.m31(), matrix.m32(), 1).mul(event.getProjectionMatrix());
+        if (clip.w <= 0 || Math.abs(clip.x) > clip.w || Math.abs(clip.y) > clip.w) return;
+
+        double aspect = (double)client.getWindow().getWidth() / client.getWindow().getHeight();
+        double screenRadius = Math.hypot(clip.x * aspect, clip.y) / clip.w;
+        float opacity = (float)(distanceOpacity * Mth.clampedMap(screenRadius, .05, .20, .25, 1));
+        if (opacity <= .035f) return;
+        float scale = (float)(depth * projection * SCREEN_HEIGHT / (HALF_SIZE * focalScale));
+        matrix.rotate(client.getEntityRenderDispatcher().cameraOrientation()).scale(-scale, -scale, scale);
+        drawBadge(matrix, client.font, label, color, opacity, wallHint);
     }
 
-    static void draw(GuiGraphics graphics, Font font, int width, int height) {
-        // Draw the projected centers with the HUD so world blocks and shaders cannot write over them.
-        drawBadge(graphics, font, width, height, projectedA, A, 0x7DFFEA);
-        drawBadge(graphics, font, width, height, projectedB, B, 0xE4B8FF);
-        projectedA = null;
-        projectedB = null;
+    private static void drawBadge(Matrix4f matrix, Font font, Component label, int color, float opacity, boolean wallHint) {
+        var plate = wallHint ? RenderType.textBackgroundSeeThrough() : RenderType.textBackground();
+        var quad = MARKERS.getBuffer(plate);
+        float textScale = wallHint ? 1.5f : 2.25f;
+        int width = font.width(label);
+        int fill = fade(wallHint ? 0x80121B25 : 0x70121B25, opacity);
+        if (wallHint) {
+            float halfWidth = width * textScale / 2 + 2;
+            rect(quad, matrix, -halfWidth, -7.5f, halfWidth, 7.5f, fill);
+        } else {
+            float edge = HALF_SIZE - 1;
+            int border = fade(0xCE000000 | color, opacity);
+            rect(quad, matrix, -edge, -edge, edge, edge, fill);
+            rect(quad, matrix, -HALF_SIZE, -HALF_SIZE, HALF_SIZE, -edge, border);
+            rect(quad, matrix, -HALF_SIZE, edge, HALF_SIZE, HALF_SIZE, border);
+            rect(quad, matrix, -HALF_SIZE, -edge, -edge, edge, border);
+            rect(quad, matrix, edge, -edge, HALF_SIZE, edge, border);
+        }
+        MARKERS.endBatch(plate);
+        var glyphs = new Matrix4f(matrix).scale(textScale);
+        font.drawInBatch(label, -width / 2f, -(font.lineHeight - 1) / 2f, fade(0xEE000000 | color, opacity),
+                false, glyphs, MARKERS, wallHint ? Font.DisplayMode.SEE_THROUGH : Font.DisplayMode.POLYGON_OFFSET,
+                0, LightTexture.FULL_BRIGHT);
     }
 
-    private static void drawBadge(GuiGraphics graphics, Font font, int width, int height, Projection marker,
-                                  Component label, int color) {
-        if (marker == null) return;
-        int x = Math.round(marker.x() * width);
-        int y = Math.round(marker.y() * height);
-        int border = ((int) (228 * marker.opacity()) << 24) | color;
-        int fill = ((int) (205 * marker.opacity()) << 24) | 0x121B25;
-        graphics.fill(x - BADGE_RADIUS, y - BADGE_RADIUS, x + BADGE_RADIUS, y + BADGE_RADIUS, fill);
-        graphics.renderOutline(x - BADGE_RADIUS, y - BADGE_RADIUS, BADGE_RADIUS * 2, BADGE_RADIUS * 2, border);
-        var pose = graphics.pose();
-        pose.pushPose();
-        pose.translate(x, y, 0);
-        pose.scale(1.75f, 1.75f, 1);
-        graphics.drawCenteredString(font, label, 0, -font.lineHeight / 2, border);
-        pose.popPose();
+    private static int fade(int color, float opacity) {
+        return Math.round((color >>> 24) * opacity) << 24 | (color & 0xFFFFFF);
+    }
+
+    private static void rect(VertexConsumer quad, Matrix4f matrix, float left, float top, float right, float bottom,
+                             int color) {
+        quad.vertex(matrix, left, top, 0).color(color).uv2(LightTexture.FULL_BRIGHT).endVertex();
+        quad.vertex(matrix, left, bottom, 0).color(color).uv2(LightTexture.FULL_BRIGHT).endVertex();
+        quad.vertex(matrix, right, bottom, 0).color(color).uv2(LightTexture.FULL_BRIGHT).endVertex();
+        quad.vertex(matrix, right, top, 0).color(color).uv2(LightTexture.FULL_BRIGHT).endVertex();
     }
 }
