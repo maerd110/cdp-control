@@ -78,6 +78,8 @@ final class ControlMap extends BaseMap implements ModeRoomBackedMap, ModeRoomRea
     private final Map<UUID, Integer> lastSpawn = new HashMap<>();
     private final Map<UUID, Integer> kills = new HashMap<>();
     private final Map<UUID, Integer> deaths = new HashMap<>();
+    private final Map<UUID, Integer> streaks = new HashMap<>();
+    private final Map<UUID, Integer> maxStreaks = new HashMap<>();
     private final int[] wins = new int[2];
     private final int[] spawnCursor = new int[2];
     private final ServerBossEvent clock = new ServerBossEvent(Component.empty(), BossEvent.BossBarColor.WHITE,
@@ -108,8 +110,7 @@ final class ControlMap extends BaseMap implements ModeRoomBackedMap, ModeRoomRea
                 if (player != null) notifyLeft(player);
             }
             ready.clear();
-            kills.clear();
-            deaths.clear();
+            clearStats();
             CodTdmRoomManager.getInstance().markRoomListDirty();
             return ModeOperationResult.success(null);
         }
@@ -302,6 +303,15 @@ final class ControlMap extends BaseMap implements ModeRoomBackedMap, ModeRoomRea
         lastSpawn.remove(player);
         kills.remove(player);
         deaths.remove(player);
+        streaks.remove(player);
+        maxStreaks.remove(player);
+    }
+
+    private void clearStats() {
+        kills.clear();
+        deaths.clear();
+        streaks.clear();
+        maxStreaks.clear();
     }
 
     @Override public void initializeReadyState(ServerPlayer player) { ready.remove(player.getUUID()); }
@@ -336,6 +346,7 @@ final class ControlMap extends BaseMap implements ModeRoomBackedMap, ModeRoomRea
         try {
             votes.clear();
             termination().begin(id, getMapTeams().getJoinedPlayersWithSpec(), layout.exit().orElse(null));
+            clearStats();
             wins[0] = 0;
             wins[1] = 0;
             roundNumber = 0;
@@ -354,6 +365,7 @@ final class ControlMap extends BaseMap implements ModeRoomBackedMap, ModeRoomRea
     private void startRound() {
         roundNumber++;
         round = new ControlRules.Round();
+        streaks.clear();
         breakTicks = 0;
         respawning.clear();
         regenCooldowns.clear();
@@ -443,8 +455,13 @@ final class ControlMap extends BaseMap implements ModeRoomBackedMap, ModeRoomRea
         int team = teamOf(id);
         victim.setGameMode(GameType.SPECTATOR);
         deaths.merge(id, 1, Integer::sum);
+        streaks.remove(id);
         context.killer().filter(killer -> alive.contains(killer.getUUID()) && teamOf(killer.getUUID()) == 1 - team)
-                .ifPresent(killer -> kills.merge(killer.getUUID(), 1, Integer::sum));
+                .ifPresent(killer -> {
+                    UUID killerId = killer.getUUID();
+                    kills.merge(killerId, 1, Integer::sum);
+                    maxStreaks.merge(killerId, streaks.merge(killerId, 1, Integer::sum), Math::max);
+                });
         long reserved = respawning.keySet().stream().filter(player -> teamOf(player) == team).count();
         if (team >= 0 && round.respawns(team) > reserved) {
             respawning.put(id, ticks + RESPAWN_DELAY);
@@ -715,7 +732,7 @@ final class ControlMap extends BaseMap implements ModeRoomBackedMap, ModeRoomRea
             result.put(team.name, team.getPlayerList().stream().map(this::online).filter(java.util.Objects::nonNull)
                     .map(player -> new PlayerInfo(player.getUUID(), player.getGameProfile().getName(),
                             ready.contains(player.getUUID()), kills.getOrDefault(player.getUUID(), 0),
-                            deaths.getOrDefault(player.getUUID(), 0), 0,
+                            deaths.getOrDefault(player.getUUID(), 0), maxStreaks.getOrDefault(player.getUUID(), 0),
                             !isStart || alive.contains(player.getUUID()), false, player.latency)).toList());
         }
         return result;

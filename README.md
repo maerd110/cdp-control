@@ -1,6 +1,6 @@
 # cdp-control
 
-Minecraft Forge 上的独立 codPattern 附属模组。客户端和服务端都安装 `cdp-control-1.3.3.jar`、codPattern `0.9.19b` 及 codPattern 所需的 TaCZ。适用于 Minecraft 1.20.1、Forge 47.4.0、Java 17。
+Minecraft Forge 上的独立 codPattern 附属模组。客户端和服务端都安装 `cdp-control-1.3.4.jar`、codPattern `0.9.19b` 及 codPattern 所需的 TaCZ。适用于 Minecraft 1.20.1、Forge 47.4.0、Java 17。
 
 ## 部署地图
 

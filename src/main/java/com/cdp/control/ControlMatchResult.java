@@ -12,7 +12,6 @@ import net.minecraftforge.network.PacketDistributor;
 import net.minecraftforge.network.simple.SimpleChannel;
 
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.List;
 import java.util.UUID;
 
@@ -21,17 +20,6 @@ record ControlMatchResult(String mapName, int winner, boolean forfeit, int redWi
     private static final String PROTOCOL = "1";
     private static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
             new ResourceLocation(CdpControl.ID, "match_result"), () -> PROTOCOL, PROTOCOL::equals, PROTOCOL::equals);
-    private static final Comparator<Player> RANKING = Comparator.comparingDouble(Player::ratio).reversed()
-            .thenComparing(Comparator.comparingInt(Player::kills).reversed())
-            .thenComparingInt(Player::deaths)
-            .thenComparing(Player::name, String.CASE_INSENSITIVE_ORDER)
-            .thenComparing(Player::id);
-
-    ControlMatchResult {
-        redPlayers = redPlayers.stream().sorted(RANKING).toList();
-        bluePlayers = bluePlayers.stream().sorted(RANKING).toList();
-    }
-
     static void register() {
         CHANNEL.messageBuilder(ControlMatchResult.class, 0, NetworkDirection.PLAY_TO_CLIENT)
                 .encoder(ControlMatchResult::encode).decoder(ControlMatchResult::decode)
@@ -43,10 +31,6 @@ record ControlMatchResult(String mapName, int winner, boolean forfeit, int redWi
     void send(ServerPlayer player) {
         CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), this);
     }
-
-    List<Player> players(int team) { return team == 0 ? redPlayers : bluePlayers; }
-
-    int wins(int team) { return team == 0 ? redWins : blueWins; }
 
     int teamOf(UUID playerId) {
         if (redPlayers.stream().anyMatch(player -> player.id().equals(playerId))) return 0;
@@ -62,11 +46,25 @@ record ControlMatchResult(String mapName, int winner, boolean forfeit, int redWi
         buffer.writeVarInt(blueWins);
         buffer.writeCollection(redPlayers, (buf, player) -> player.encode(buf));
         buffer.writeCollection(bluePlayers, (buf, player) -> player.encode(buf));
+        // Append streaks after both original rosters so existing clients retain the same layout.
+        redPlayers.forEach(player -> buffer.writeVarInt(player.maxKillStreak()));
+        bluePlayers.forEach(player -> buffer.writeVarInt(player.maxKillStreak()));
     }
 
     static ControlMatchResult decode(FriendlyByteBuf buffer) {
-        return new ControlMatchResult(buffer.readUtf(), buffer.readBoolean() ? 1 : 0, buffer.readBoolean(),
-                buffer.readVarInt(), buffer.readVarInt(), readPlayers(buffer), readPlayers(buffer));
+        String mapName = buffer.readUtf();
+        int winner = buffer.readBoolean() ? 1 : 0;
+        boolean forfeit = buffer.readBoolean();
+        int redWins = buffer.readVarInt();
+        int blueWins = buffer.readVarInt();
+        List<Player> red = readPlayers(buffer);
+        List<Player> blue = readPlayers(buffer);
+        if (buffer.isReadable()) {
+            red = readStreaks(buffer, red);
+            blue = readStreaks(buffer, blue);
+        }
+        return new ControlMatchResult(mapName, winner, forfeit, redWins, blueWins,
+                List.copyOf(red), List.copyOf(blue));
     }
 
     private static List<Player> readPlayers(FriendlyByteBuf buffer) {
@@ -77,12 +75,15 @@ record ControlMatchResult(String mapName, int winner, boolean forfeit, int redWi
         return players;
     }
 
-    record Player(UUID id, String name, int kills, int deaths) {
-        static Player from(PlayerInfo player) {
-            return new Player(player.uuid(), player.name(), player.kills(), player.deaths());
-        }
+    private static List<Player> readStreaks(FriendlyByteBuf buffer, List<Player> players) {
+        return players.stream().map(player -> new Player(player.id(), player.name(), player.kills(),
+                player.deaths(), buffer.readVarInt())).toList();
+    }
 
-        double ratio() { return (double) kills / Math.max(1, deaths); }
+    record Player(UUID id, String name, int kills, int deaths, int maxKillStreak) {
+        static Player from(PlayerInfo player) {
+            return new Player(player.uuid(), player.name(), player.kills(), player.deaths(), player.maxKillStreak());
+        }
 
         private void encode(FriendlyByteBuf buffer) {
             buffer.writeUUID(id);
@@ -92,7 +93,7 @@ record ControlMatchResult(String mapName, int winner, boolean forfeit, int redWi
         }
 
         private static Player decode(FriendlyByteBuf buffer) {
-            return new Player(buffer.readUUID(), buffer.readUtf(), buffer.readVarInt(), buffer.readVarInt());
+            return new Player(buffer.readUUID(), buffer.readUtf(), buffer.readVarInt(), buffer.readVarInt(), 0);
         }
     }
 }
