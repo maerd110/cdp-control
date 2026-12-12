@@ -1,5 +1,9 @@
 package com.cdp.control;
 
+import com.cdp.codpattern.client.gui.minimap.MinimapData;
+import com.phasetranscrystal.fpsmatch.core.data.AreaData;
+import net.minecraft.core.BlockPos;
+
 final class ControlRulesTest {
     private static final ControlRules.Occupancy EMPTY = new ControlRules.Occupancy(0, 0);
     private static final ControlRules.Occupancy ATTACK = new ControlRules.Occupancy(1, 0);
@@ -10,7 +14,27 @@ final class ControlRulesTest {
         verifiesClockAndCheckpoints();
         verifiesFirstCaptureAddsTimeOnlyOnce();
         verifiesTeamRespawnsAndWinConditions();
+        verifiesMinimapGeometry();
         System.out.println("Control rules checks passed");
+    }
+
+    private static void verifiesMinimapGeometry() {
+        var bounds = new AreaData(new BlockPos(13, 10, -5), new BlockPos(-12, 2, -20));
+        require(ControlMinimap.arena(bounds).equals(new MinimapData.Arena(-12, -20, 14, -4)),
+                "the complete map includes both selected corner blocks in reverse order");
+        var a = new AreaData(new BlockPos(-10, 1, -19), new BlockPos(-10, 2, -19));
+        var b = new AreaData(new BlockPos(12, 3, -6), new BlockPos(9, 1, -8));
+        var layer = ControlMinimap.layer(a, b);
+        require(!layer.jammed() && layer.scan() == null && layer.markers().size() == 2,
+                "both sites are visible without a UAV scan");
+        var first = layer.markers().get(0);
+        var second = layer.markers().get(1);
+        require(first.type().equals(MinimapData.OBJECTIVE) && first.label().getString().equals("A")
+                        && first.x() == -9.5 && first.z() == -18.5 && first.style().color() == 0xFF96E3DC,
+                "A is centered on a single block");
+        require(second.type().equals(MinimapData.OBJECTIVE) && second.label().getString().equals("B")
+                        && second.x() == 11 && second.z() == -6.5 && second.style().color() == 0xFFDDC2FC,
+                "B is centered in its full block-inclusive volume");
     }
 
     private static void verifiesClockAndCheckpoints() {

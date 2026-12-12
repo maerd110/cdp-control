@@ -1,6 +1,7 @@
 package com.cdp.control;
 
 import com.cdp.codpattern.client.ClientMatchState;
+import com.cdp.codpattern.client.gui.minimap.MinimapClient;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.BufferBuilder;
 import com.mojang.blaze3d.vertex.VertexConsumer;
@@ -18,6 +19,7 @@ import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.client.event.ClientPlayerNetworkEvent;
 import net.minecraftforge.client.event.RenderLevelStageEvent;
+import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 import org.joml.Matrix4f;
@@ -34,13 +36,44 @@ public final class ControlObjectiveMarkers {
     private static final Component B = Component.literal(ControlMode.SITE_B).withStyle(ChatFormatting.BOLD);
     private static final MultiBufferSource.BufferSource MARKERS = MultiBufferSource.immediate(new BufferBuilder(1024));
     private static ControlObjectives objectives;
+    private static MinimapClient.Session session;
+    private static boolean minimapShown;
 
     private ControlObjectiveMarkers() {}
 
-    static void update(ControlObjectives value) { objectives = value; }
+    static void update(ControlObjectives value) {
+        var current = MinimapClient.currentSession().orElse(null);
+        if (current == null || !value.room().equals(current.room()) || !value.dimension().equals(current.dimension())) return;
+        if (current == session && value.equals(objectives)) return;
+        clear();
+        session = current;
+        objectives = value;
+    }
 
     @SubscribeEvent
-    public static void onLogout(ClientPlayerNetworkEvent.LoggingOut event) { update(null); }
+    public static void onTick(TickEvent.ClientTickEvent event) {
+        if (event.phase != TickEvent.Phase.END || session == null) return;
+        // A new match can reuse the same room name and dimension.
+        if (session != MinimapClient.currentSession().orElse(null) || !ControlHud.active()) {
+            clear();
+            return;
+        }
+        boolean playing = "PLAYING".equals(ClientMatchState.currentPhase()) && objectives.mapArea() != null;
+        if (playing == minimapShown) return;
+        if (playing) ControlMinimap.show(session, objectives);
+        else ControlMinimap.hide(session);
+        minimapShown = playing;
+    }
+
+    private static void clear() {
+        if (minimapShown) ControlMinimap.hide(session);
+        minimapShown = false;
+        session = null;
+        objectives = null;
+    }
+
+    @SubscribeEvent
+    public static void onLogout(ClientPlayerNetworkEvent.LoggingOut event) { clear(); }
 
     @SubscribeEvent
     public static void onRenderLevel(RenderLevelStageEvent event) {

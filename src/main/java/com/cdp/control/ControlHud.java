@@ -4,6 +4,7 @@ import com.cdp.codpattern.app.match.model.RoomId;
 import com.cdp.codpattern.app.match.model.TeamDescriptor;
 import com.cdp.codpattern.client.ClientMatchState;
 import com.cdp.codpattern.client.extension.ModeHudReplacementPolicy;
+import com.cdp.codpattern.client.gui.minimap.MinimapClient;
 import com.cdp.codpattern.client.gui.overlay.TdmHudOverlay;
 import com.cdp.codpattern.client.input.ThrowableKeyMappings;
 import com.cdp.codpattern.client.runtime.ModeHudReplacementPolicies;
@@ -100,7 +101,8 @@ final class ControlHud {
     }
 
     private static void renderScores(GuiGraphics graphics, Font font, int height) {
-        int y = Math.max(55, height / 5);
+        int y = Math.max(Math.max(55, height / 5), MinimapClient.visibleBounds(height)
+                .map(bounds -> bounds.bottom() + 4).orElse(0));
         for (TeamDescriptor team : ControlMode.TEAMS) {
             int score = ClientMatchState.getTeamScore(team.teamName(), 0);
             graphics.fill(8, y, 113, y + 17, 0x8414202C);

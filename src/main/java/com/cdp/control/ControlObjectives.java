@@ -11,7 +11,7 @@ import net.minecraftforge.network.NetworkRegistry;
 import net.minecraftforge.network.PacketDistributor;
 import net.minecraftforge.network.simple.SimpleChannel;
 
-record ControlObjectives(String room, ResourceLocation dimension, AreaData a, AreaData b) {
+record ControlObjectives(String room, ResourceLocation dimension, AreaData a, AreaData b, AreaData mapArea) {
     private static final String PROTOCOL = "1";
     private static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
             new ResourceLocation(CdpControl.ID, "objectives"), () -> PROTOCOL, PROTOCOL::equals, PROTOCOL::equals);
@@ -33,11 +33,17 @@ record ControlObjectives(String room, ResourceLocation dimension, AreaData a, Ar
         buffer.writeBlockPos(a.pos2());
         buffer.writeBlockPos(b.pos1());
         buffer.writeBlockPos(b.pos2());
+        // Keep the original protocol-1 prefix for clients that only render the world markers.
+        if (mapArea != null) {
+            buffer.writeBlockPos(mapArea.pos1());
+            buffer.writeBlockPos(mapArea.pos2());
+        }
     }
 
-    private static ControlObjectives decode(FriendlyByteBuf buffer) {
+    static ControlObjectives decode(FriendlyByteBuf buffer) {
         return new ControlObjectives(buffer.readUtf(), buffer.readResourceLocation(),
                 new AreaData(buffer.readBlockPos(), buffer.readBlockPos()),
-                new AreaData(buffer.readBlockPos(), buffer.readBlockPos()));
+                new AreaData(buffer.readBlockPos(), buffer.readBlockPos()),
+                buffer.isReadable() ? new AreaData(buffer.readBlockPos(), buffer.readBlockPos()) : null);
     }
 }

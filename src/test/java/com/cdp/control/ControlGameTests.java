@@ -174,7 +174,8 @@ public final class ControlGameTests {
     }
 
     private static void match(GameTestHelper helper, ControlMap map, BlockPos attackSpawn, BlockPos defenseSpawn) {
-        ServerPlayer red = player(helper, false, new ArrayList<>());
+        var redPackets = new ArrayList<Packet<?>>();
+        ServerPlayer red = player(helper, false, redPackets);
         ServerPlayer blue = player(helper, false, new ArrayList<>());
         Map<UUID, ServerPlayer> online = mockOnlinePlayers(red.server.getPlayerList());
         online.put(red.getUUID(), red);
@@ -218,6 +219,10 @@ public final class ControlGameTests {
             helper.assertTrue(map.getRemainingTimeTicks() == 1 && !map.isPlayingPhase(), "all 300 countdown ticks must elapse");
             map.tick();
             helper.assertTrue(map.isPlayingPhase() && map.getRemainingTimeTicks() == 1800, "round begins at 90 seconds");
+            checkObjectives(helper, map, redPackets);
+            redPackets.clear();
+            map.requestRosterResync(red);
+            checkObjectives(helper, map, redPackets);
             helper.assertTrue(movement.getValue() > 0, "movement unlocks as the round starts");
             ItemStack primary = red.getInventory().getItem(0);
             helper.assertTrue(red.getInventory().getItem(8).isEmpty()
@@ -266,6 +271,26 @@ public final class ControlGameTests {
             online.remove(red.getUUID());
             online.remove(blue.getUUID());
         }
+    }
+
+    private static void checkObjectives(GameTestHelper helper, ControlMap map, List<Packet<?>> sent) {
+        var channel = ResourceLocation.fromNamespaceAndPath(CdpControl.ID, "objectives");
+        var packet = sent.stream().filter(ClientboundCustomPayloadPacket.class::isInstance)
+                .map(ClientboundCustomPayloadPacket.class::cast)
+                .filter(p -> p.getIdentifier().equals(channel))
+                .reduce((first, last) -> last).orElseThrow();
+        var data = new FriendlyByteBuf(packet.getData().duplicate());
+        data.readVarInt();
+        var legacy = new FriendlyByteBuf(data.slice(data.readerIndex(), data.readableBytes() - 2 * Long.BYTES));
+        var objectives = ControlObjectives.decode(data);
+        helper.assertTrue(objectives.room().equals(map.roomId().encode())
+                && objectives.dimension().equals(map.getServerLevel().dimension().location())
+                && objectives.mapArea().equals(map.getMapArea())
+                && objectives.a().equals(map.layout().area(ControlMode.SITE_A))
+                && objectives.b().equals(map.layout().area(ControlMode.SITE_B)), "objectives carry the room's full arena");
+        var old = ControlObjectives.decode(legacy);
+        helper.assertTrue(old.mapArea() == null && old.a().equals(objectives.a()) && old.b().equals(objectives.b()),
+                "old packets still provide the world markers without guessing map bounds");
     }
 
     private static int combatRegen(GameTestHelper helper, ControlMap map, ServerPlayer attacker, ServerPlayer defender) {

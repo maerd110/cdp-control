@@ -385,13 +385,9 @@ final class ControlMap extends BaseMap implements ModeRoomBackedMap, ModeRoomRea
                         ? "message.cdp_control.attack" : "message.cdp_control.defend", roundNumber));
             }
         }
-        ControlObjectives objectives = objectives();
         for (UUID member : getMapTeams().getJoinedPlayersWithSpec()) {
             ServerPlayer player = online(member);
-            if (player != null) {
-                bars.forEach(bar -> bar.addPlayer(player));
-                objectives.send(player);
-            }
+            if (player != null) bars.forEach(bar -> bar.addPlayer(player));
         }
         rosterChanged();
     }
@@ -686,14 +682,14 @@ final class ControlMap extends BaseMap implements ModeRoomBackedMap, ModeRoomRea
 
     @Override public void requestRosterResync(ServerPlayer player) {
         if (checkGameHasPlayer(player) || checkSpecHasPlayer(player)) {
-            if (isStart) objectives().send(player);
             ModNetworkChannel.sendToPlayer(new TeamPlayerListPacket(id.encode(), rosterVersion, roster()), player);
+            if (isStart) objectives().send(player);
         }
     }
 
     private ControlObjectives objectives() {
         return new ControlObjectives(id.encode(), getServerLevel().dimension().location(),
-                layout.area(ControlMode.SITE_A), layout.area(ControlMode.SITE_B));
+                layout.area(ControlMode.SITE_A), layout.area(ControlMode.SITE_B), getMapArea());
     }
 
     @Override public void requestRosterPreview(ServerPlayer player) {
@@ -717,11 +713,14 @@ final class ControlMap extends BaseMap implements ModeRoomBackedMap, ModeRoomRea
         if (members.isEmpty()) return;
         var phase = new GamePhasePacket(phaseName(), getRemainingTimeTicks());
         var score = new ScoreUpdatePacket(getTeamScoresSnapshot(), getRemainingTimeTicks());
+        // Re-send after the phase so a delayed room or dimension change can recover on the next sync.
+        ControlObjectives objectives = isStart && round != null ? objectives() : null;
         for (UUID member : members) {
             ServerPlayer player = online(member);
             if (player != null) {
                 ModNetworkChannel.sendToPlayer(phase, player);
                 ModNetworkChannel.sendToPlayer(score, player);
+                if (objectives != null) objectives.send(player);
             }
         }
     }
